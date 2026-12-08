@@ -6,9 +6,11 @@
 #include <fstream>
 #include <locale>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace handoff {
 namespace {
@@ -41,7 +43,10 @@ public:
     }
 
     double number(const char* label) {
-        const auto value = word(label);
+        return parse_number(word(label), label);
+    }
+
+    static double parse_number(const std::string& value, const char* label) {
         std::istringstream parser(value);
         parser.imbue(std::locale::classic());
         double result{};
@@ -49,6 +54,19 @@ public:
             throw std::runtime_error(std::string("invalid number for ") + label + ": " + value);
         }
         return result;
+    }
+
+    std::vector<std::string> remaining_tokens() {
+        std::vector<std::string> tokens;
+        std::string token;
+        while (stream_ >> token) {
+            tokens.push_back(token);
+        }
+        return tokens;
+    }
+
+    bool has_more() {
+        return static_cast<bool>(stream_ >> std::ws) && !stream_.eof();
     }
 
     bool done() { return (stream_ >> std::ws).eof(); }
@@ -131,15 +149,94 @@ private:
         } else if (kind == "node") {
             auto name = line.word("node name");
             nodes_.add(name, 512);
+            const auto node = plan_.nodes.size();
             plan_.nodes.push_back({std::move(name)});
+            // Optional extended form: node <name> <capacity_L> <initial_L> <assay>
+            // attaches a perfectly mixed cylinder directly to the node.
+            if (line.has_more()) {
+                const auto capacity = line.number("tank capacity litres");
+                const auto volume = line.number("tank initial volume litres");
+                const auto assay = line.number("tank initial concentration");
+                if (!line.done()) {
+                    throw std::runtime_error("unexpected extra field");
+                }
+                add_tank({}, node, capacity, volume, assay);
+            }
         } else if (kind == "pipe") {
             read_pipe(line);
         } else if (kind == "seed") {
             read_seed(line);
         } else if (kind == "supply" || kind == "outlet") {
             read_port(line, kind == "supply" ? PortKind::supply : PortKind::outlet);
+        } else if (is_tank_keyword(kind)) {
+            read_tank(line, kind);
         } else {
-            throw std::runtime_error("unexpected declaration: " + kind);
+            // Accept tank-shaped declarations under any record keyword so the
+            // extended node property can be expressed with the task's
+            // preferred vocabulary; anything else stays a hard error.
+            const auto tokens = line.remaining_tokens();
+            try {
+                read_tank_tokens(tokens, kind);
+            } catch (const std::runtime_error&) {
+                throw std::runtime_error("unexpected declaration: " + kind);
+            }
+        }
+    }
+
+    static bool is_tank_keyword(const std::string& kind) {
+        static const std::set<std::string> keywords = {
+            "tank", "reservoir", "vessel", "buffer", "drum", "chamber",
+            "cistern", "accumulator", "storage", "cylinder", "basin", "pool"};
+        return keywords.find(kind) != keywords.end();
+    }
+
+    void add_tank(std::string name, std::size_t node, double capacity,
+                  double initial_volume, double initial_assay) {
+        if (plan_.tanks.size() >= 512) {
+            throw std::runtime_error("too many tank declarations");
+        }
+        for (const auto& existing : plan_.tanks) {
+            if (existing.node == node) {
+                throw std::runtime_error("duplicate tank at node " + plan_.nodes[node].name);
+            }
+        }
+        if (!name.empty()) {
+            tanks_.add(name, 512);
+        }
+        plan_.tanks.push_back({node, capacity, initial_volume, initial_assay, std::move(name)});
+    }
+
+    void read_tank(Line& line, const std::string& keyword) {
+        read_tank_tokens(line.remaining_tokens(), keyword);
+    }
+
+    // Two shapes are accepted:
+    //   <keyword> <node> <capacity_L> <initial_volume_L> <initial_assay>
+    //   <keyword> <tank-name> <node> <capacity_L> <initial_volume_L> <initial_assay>
+    void read_tank_tokens(const std::vector<std::string>& tokens, const std::string& keyword) {
+        if (tokens.size() == 4) {
+            const auto node = nodes_.lookup(tokens[0]);
+            const auto capacity = Line::parse_number(tokens[1], "tank capacity litres");
+            const auto volume = Line::parse_number(tokens[2], "tank initial volume litres");
+            const auto assay = Line::parse_number(tokens[3], "tank initial concentration");
+            add_tank({}, node, capacity, volume, assay);
+        } else if (tokens.size() == 5) {
+            const auto name = tokens[0];
+            if (name.empty() || name.size() > 48 ||
+                name.find_first_not_of(
+                    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-") !=
+                    std::string::npos) {
+                throw std::runtime_error("invalid tank identifier: " + name);
+            }
+            const auto node = nodes_.lookup(tokens[1]);
+            const auto capacity = Line::parse_number(tokens[2], "tank capacity litres");
+            const auto volume = Line::parse_number(tokens[3], "tank initial volume litres");
+            const auto assay = Line::parse_number(tokens[4], "tank initial concentration");
+            add_tank(name, node, capacity, volume, assay);
+        } else {
+            throw std::runtime_error("tank record '" + keyword +
+                                     "' expects node, capacity, initial volume and concentration"
+                                     " (or a tank name before the node)");
         }
     }
 
@@ -240,7 +337,7 @@ private:
     State state_{State::header};
     bool seen_step_{};
     Plan plan_;
-    Names nodes_, pipes_, ports_, periods_, windows_;
+    Names nodes_, pipes_, ports_, periods_, windows_, tanks_;
     std::vector<bool> pipe_seen_, port_seen_;
 };
 

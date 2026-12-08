@@ -57,7 +57,7 @@ RunSummary perform(const Plan& plan, Field field) {
     for (std::size_t p = 0; p < plan.periods.size(); ++p) {
         const auto end = plan.period_ends[p];
         const auto& period = plan.periods[p];
-        ledger.begin_period(p, timeline.current(), field);
+        ledger.begin_period(p, timeline.current(), field, &simulator.tank_states());
         while (timeline.current() < end) {
             const auto step = timeline.step_to(end, period.max_step);
             try {
@@ -71,10 +71,12 @@ RunSummary perform(const Plan& plan, Field field) {
             ++total_steps;
             timeline.notify(ledger);
         }
-        ledger.complete_period(field);
+        ledger.complete_period(field, &simulator.tank_states());
     }
     ledger.finish();
-    return {std::move(field), ledger.receipts(), ledger.periods(), total_steps};
+    RunSummary summary{std::move(field), ledger.receipts(), ledger.periods(),
+                       simulator.tank_states(), total_steps};
+    return summary;
 }
 
 }

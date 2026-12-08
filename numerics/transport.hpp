@@ -27,18 +27,23 @@ struct FluxIntegral {
 Field initial_field(const Plan& plan);
 double pipe_inventory(const Plan& plan, const Field& field, std::size_t pipe);
 std::vector<double> inventory(const Plan& plan, const Field& field);
-void route(const Plan& plan, const Period& period, const Field& field, Routing& routing);
+void route(const Plan& plan, const Period& period, const Field& field, Routing& routing,
+           const std::vector<TankState>* tank_states = nullptr);
 
 class Transport {
 public:
     explicit Transport(const Plan& plan);
     const FluxIntegral& advance(const Period& period, Time elapsed, Field& field);
+    const std::vector<TankState>& tank_states() const noexcept { return tank_states_; }
 private:
-    void euler(const Period& period, Time elapsed, const Field& before, Field& after, Routing& routing);
+    void euler(const Period& period, Time elapsed, const Field& before, Field& after,
+               Routing& routing, const std::vector<TankState>* tank_states);
     const Plan& plan_;
     Field stage_one_, stage_two_;
     Routing first_, second_;
     FluxIntegral integral_;
+    std::vector<TankState> tank_states_;
+    std::vector<TankState> tank_stage_one_;
 };
 
 }

@@ -66,6 +66,20 @@ void display_plan(const handoff::Plan& plan) {
                   << " end_us=" << plan.period_ends[i] << " forward=" << forwards
                   << " reverse=" << reversals << " closed=" << closed << '\n';
     }
+    if (!plan.tanks.empty()) {
+        const auto trajectory = tank_trajectory(plan);
+        for (std::size_t k = 0; k < plan.tanks.size(); ++k) {
+            const auto& tank = plan.tanks[k];
+            const auto label = tank.name.empty() ? plan.nodes[tank.node].name : tank.name;
+            std::cout << "tank " << label << " node=" << plan.nodes[tank.node].name
+                      << " capacity_L=" << tank.capacity << " initial_L=" << tank.initial_volume
+                      << " initial_mg_per_L=" << tank.initial << '\n';
+            for (std::size_t p = 0; p < plan.periods.size(); ++p) {
+                std::cout << "  tank_end " << plan.periods[p].name << " volume_L="
+                          << static_cast<double>(trajectory[k][p]) << '\n';
+            }
+        }
+    }
     for (const auto& window : plan.windows) {
         std::cout << window.name << " scheduled_volume_L=" << handoff::planned_volume(plan, window)
                   << " minimum_L=" << window.minimum_volume << '\n';

@@ -19,7 +19,7 @@ add_executable(tracer-handoff cli/main.cpp)
 target_link_libraries(tracer-handoff PRIVATE handoff)
 include(CTest)
 if(BUILD_TESTING)
-    foreach(suite plans transport deliveries)
+    foreach(suite plans transport deliveries tanks)
         add_executable(test-${suite} tests/${suite}.cpp)
         target_link_libraries(test-${suite} PRIVATE handoff)
         add_test(NAME ${suite} COMMAND test-${suite})
@@ -27,4 +27,7 @@ if(BUILD_TESTING)
     add_test(NAME handoff-cli COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:tracer-handoff>
         -DSOURCE=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli-run
         -P ${PROJECT_SOURCE_DIR}/tests/cli.cmake)
+    add_test(NAME tank-cli COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:tracer-handoff>
+        -DSOURCE=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/tank-cli-run
+        -P ${PROJECT_SOURCE_DIR}/tests/tank-cli.cmake)
 endif()

@@ -8,6 +8,7 @@ void write_receipts(std::ostream& out, const Plan& plan, const RunSummary& run);
 void write_inventory(std::ostream& out, const Plan& plan, const RunSummary& run);
 void write_terminals(std::ostream& out, const Plan& plan, const RunSummary& run);
 void write_junctions(std::ostream& out, const Plan& plan, const RunSummary& run);
+void write_tanks(std::ostream& out, const Plan& plan, const RunSummary& run);
 void write_concentration(std::ostream& out, const Plan& plan, const RunSummary& run);
 
 }

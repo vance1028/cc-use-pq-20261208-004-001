@@ -153,11 +153,33 @@ void write_junctions(std::ostream& out, const Plan& plan, const RunSummary& run)
     }
 }
 
+void write_tanks(std::ostream& out, const Plan& plan, const RunSummary& run) {
+    format_numeric(out);
+    out << "period,tank,junction,capacity_L,begin_us,end_us,steps,"
+           "before_volume_L,after_volume_L,before_mg,after_mg,"
+           "in_volume_L,out_volume_L,in_mg,out_mg,volume_residual_L,mass_residual_mg\n";
+    for (std::size_t period = 0; period < plan.periods.size(); ++period) {
+        const auto& frame = run.periods[period];
+        for (std::size_t k = 0; k < plan.tanks.size(); ++k) {
+            const auto& tank = plan.tanks[k];
+            const auto& stock = frame.tanks[k];
+            const auto label = tank.name.empty() ? plan.nodes[tank.node].name : tank.name;
+            out << plan.periods[period].name << ',' << label << ',' << plan.nodes[tank.node].name
+                << ',' << tank.capacity << ',' << frame.begin << ',' << frame.end << ',' << frame.steps
+                << ',' << stock.before_volume << ',' << stock.after_volume << ','
+                << stock.before_mass << ',' << stock.after_mass << ','
+                << stock.incoming_volume << ',' << stock.outgoing_volume << ','
+                << stock.incoming_mass << ',' << stock.outgoing_mass << ','
+                << stock.volume_residual() << ',' << stock.mass_residual() << '\n';
+        }
+    }
+}
+
 void export_bundle(const fs::path& path, const Plan& plan, const RunSummary& run) {
     Staging stage(path);
     const Member files[] = {{"receipts.csv", write_receipts}, {"inventory.csv", write_inventory},
                             {"terminals.csv", write_terminals}, {"junctions.csv", write_junctions},
-                            {"field.csv", write_concentration}};
+                            {"tanks.csv", write_tanks}, {"field.csv", write_concentration}};
     for (const auto& file : files) {
         std::ofstream out(stage.path() / file.name, std::ios::binary);
         out.exceptions(std::ios::failbit | std::ios::badbit);

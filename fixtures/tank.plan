@@ -1,0 +1,41 @@
+# Accumulation cylinder (调蓄筒) at the far tee of a two-node rig.
+# The barrel at `far` starts with 5 L of old 8 mg/L liquid (capacity 30 L).
+# Phase retain: new 2 mg/L feed pushes 2000 mL/s through the one-cell link;
+#   far_draw is closed so the inflow accumulates in the barrel (5 L -> 7 L).
+# Phase hold: supply and all flows stop; the old barrel liquid is retained.
+# Phase deliver: the link reverses at 1500 mL/s and near_draw becomes the
+#   receiving party; the barrel drains 1.5 L and its old, high-assay liquid
+#   shows up in the near_draw certificate.
+tracer-plan 1
+step 100000
+node near
+node far
+tank far 30 5 8
+pipe link near far 1 1 1 0
+supply near_feed near
+supply far_feed far
+outlet near_draw near
+outlet far_draw far
+period retain 1000000
+flow link 2000
+terminal near_feed 2000 2
+terminal far_feed 0 0
+terminal near_draw 0
+terminal far_draw 0
+end
+period hold 200000
+flow link 0
+terminal near_feed 0 0
+terminal far_feed 0 0
+terminal near_draw 0
+terminal far_draw 0
+end
+period deliver 1000000
+flow link -1500
+terminal near_feed 0 0
+terminal far_feed 0 0
+terminal near_draw 1500
+terminal far_draw 0
+end
+window old_batch near_draw 1200000 2200000 1.4 5
+window quiet far_draw 0 2200000 0 0

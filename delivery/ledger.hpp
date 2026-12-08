@@ -24,6 +24,15 @@ struct SegmentStock {
     double residual() const;
 };
 
+struct TankStock {
+    double before_volume{}, after_volume{};
+    double before_mass{}, after_mass{};
+    long double incoming_volume{}, outgoing_volume{};
+    long double incoming_mass{}, outgoing_mass{};
+    double volume_residual() const;
+    double mass_residual() const;
+};
+
 struct PortBalance {
     Quantity total;
     Quantity booked;
@@ -35,6 +44,7 @@ struct JunctionBalance {
     Quantity pipe_arrivals;
     Quantity pipe_departures;
     Quantity withdrawn;
+    Quantity tank_change;  // after-minus-before cylinder inventory (zero for plain nodes)
     long double volume_residual() const noexcept;
     long double mass_residual() const noexcept;
 };
@@ -44,6 +54,7 @@ struct PeriodLedger {
     std::size_t steps{};
     double conservation_residual{};
     std::vector<SegmentStock> stocks;
+    std::vector<TankStock> tanks;
     std::vector<PortBalance> ports;
     std::vector<JunctionBalance> nodes;
 };
@@ -55,9 +66,11 @@ class Ledger {
 public:
     explicit Ledger(const Plan& plan);
     void events(const Event& event);
-    void begin_period(std::size_t period, Time start, const Field& field);
+    void begin_period(std::size_t period, Time start, const Field& field,
+                      const std::vector<TankState>* tank_states = nullptr);
     void post_step(const FluxIntegral& transfers, Time end);
-    void complete_period(const Field& field);
+    void complete_period(const Field& field,
+                         const std::vector<TankState>* tank_states = nullptr);
     void finish() const;
     const std::vector<Receipt>& receipts() const noexcept { return receipts_; }
     const std::vector<PeriodLedger>& periods() const noexcept { return history_; }

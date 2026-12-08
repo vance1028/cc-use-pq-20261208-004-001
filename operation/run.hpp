@@ -7,6 +7,7 @@ struct RunSummary {
     Field field;
     std::vector<Receipt> receipts;
     std::vector<PeriodLedger> periods;
+    std::vector<TankState> tanks;
     std::size_t steps{};
 };
 

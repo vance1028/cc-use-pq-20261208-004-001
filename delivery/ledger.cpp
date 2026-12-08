@@ -68,6 +68,19 @@ void verify_stock(const SegmentStock& stock, const Pipe& pipe) {
     }
 }
 
+void verify_tank_stock(const TankStock& stock, const std::string& label) {
+    const auto volume_scale = stock.before_volume + stock.after_volume +
+                              stock.incoming_volume + stock.outgoing_volume;
+    if (!close(stock.volume_residual(), 0, volume_scale)) {
+        throw std::runtime_error("tank volume did not reconcile at " + label);
+    }
+    const auto mass_scale = stock.before_mass + stock.after_mass +
+                           stock.incoming_mass + stock.outgoing_mass;
+    if (!close(stock.mass_residual(), 0, mass_scale)) {
+        throw std::runtime_error("tracer mass imbalance in tank " + label);
+    }
+}
+
 }
 
 Quantity& Quantity::add(double litres, double milligrams) {
@@ -95,6 +108,16 @@ const char* decision_name(Decision value) {
 
 double SegmentStock::residual() const {
     return static_cast<double>((static_cast<long double>(after) - before) - (incoming - outgoing));
+}
+
+double TankStock::volume_residual() const {
+    return static_cast<double>((static_cast<long double>(after_volume) - before_volume) -
+                               (incoming_volume - outgoing_volume));
+}
+
+double TankStock::mass_residual() const {
+    return static_cast<double>((static_cast<long double>(after_mass) - before_mass) -
+                               (incoming_mass - outgoing_mass));
 }
 
 Ledger::Ledger(const Plan& plan)
@@ -126,7 +149,8 @@ void Ledger::events(const Event& event) {
     }
 }
 
-void Ledger::begin_period(std::size_t period, Time start, const Field& field) {
+void Ledger::begin_period(std::size_t period, Time start, const Field& field,
+                          const std::vector<TankState>* tank_states) {
     if (in_period_ || period != history_.size() ||
         start != (history_.empty() ? 0 : history_.back().end)) {
         throw std::logic_error("cannot start a ledger period at this time");
@@ -139,6 +163,20 @@ void Ledger::begin_period(std::size_t period, Time start, const Field& field) {
     for (const auto amount : amounts) {
         open_.stocks.push_back({amount, amount, 0, 0});
     }
+    open_.tanks.resize(plan_.tanks.size());
+    if (tank_states != nullptr) {
+        if (tank_states->size() != plan_.tanks.size()) {
+            throw std::logic_error("tank state shape does not match the plan");
+        }
+        for (std::size_t k = 0; k < plan_.tanks.size(); ++k) {
+            const auto& state = (*tank_states)[k];
+            auto& stock = open_.tanks[k];
+            stock.before_volume = state.volume;
+            stock.after_volume = state.volume;
+            stock.before_mass = state.volume * state.concentration;
+            stock.after_mass = stock.before_mass;
+        }
+    }
     in_period_ = true;
 }
 
@@ -148,6 +186,8 @@ void Ledger::post_step(const FluxIntegral& transfers, Time end) {
         transfers.pipe_in.size() != plan_.pipes.size() || transfers.pipe_out.size() != plan_.pipes.size()) {
         throw std::logic_error("invalid ledger interval or transfer shape");
     }
+    const Time elapsed = end - open_.end;
+    const auto& period = plan_.periods[history_.size()];
     for (std::size_t i = 0; i < plan_.pipes.size(); ++i) {
         ensure(transfers.pipe_in[i]);
         ensure(transfers.pipe_out[i]);
@@ -177,11 +217,50 @@ void Ledger::post_step(const FluxIntegral& transfers, Time end) {
             }
         }
     }
+    // Reconcile each cylinder from the SAME pipe/terminal flux integrals used
+    // for pipe stocks and receipts, partitioned by the stage's real directions.
+    for (std::size_t k = 0; k < plan_.tanks.size(); ++k) {
+        const auto& tank = plan_.tanks[k];
+        auto& stock = open_.tanks[k];
+        for (std::size_t i = 0; i < plan_.pipes.size(); ++i) {
+            const auto q = period.pipe_flows[i];
+            if (q == 0) {
+                continue;
+            }
+            const auto& pipe = plan_.pipes[i];
+            if (pipe.from != tank.node && pipe.to != tank.node) {
+                continue;  // this segment does not touch the cylinder node
+            }
+            const long double volume =
+                static_cast<long double>(std::abs(q)) * static_cast<long double>(elapsed) / 1.0e9L;
+            const bool into = (q > 0 && pipe.to == tank.node) || (q < 0 && pipe.from == tank.node);
+            if (into) {
+                stock.incoming_volume += volume;
+                stock.incoming_mass += transfers.pipe_out[i];
+            } else {
+                stock.outgoing_volume += volume;
+                stock.outgoing_mass += transfers.pipe_in[i];
+            }
+        }
+        for (std::size_t i = 0; i < plan_.ports.size(); ++i) {
+            const auto& port = plan_.ports[i];
+            if (port.node != tank.node) {
+                continue;
+            }
+            if (port.kind == PortKind::supply) {
+                stock.incoming_volume += transfers.port_volume[i];
+                stock.incoming_mass += transfers.port_mass[i];
+            } else {
+                stock.outgoing_volume += transfers.port_volume[i];
+                stock.outgoing_mass += transfers.port_mass[i];
+            }
+        }
+    }
     open_.end = end;
     ++open_.steps;
 }
 
-void Ledger::complete_period(const Field& field) {
+void Ledger::complete_period(const Field& field, const std::vector<TankState>* tank_states) {
     if (!in_period_ || open_.end != plan_.period_ends.at(history_.size())) {
         throw std::logic_error("cannot close incomplete period");
     }
@@ -196,6 +275,22 @@ void Ledger::complete_period(const Field& field) {
         verify_stock(stock, plan_.pipes[i]);
         net_stock += static_cast<long double>(stock.after) - stock.before;
         stock_scale += static_cast<long double>(stock.after) + stock.before;
+    }
+    if (tank_states != nullptr && tank_states->size() == plan_.tanks.size()) {
+        for (std::size_t k = 0; k < plan_.tanks.size(); ++k) {
+            auto& stock = open_.tanks[k];
+            const auto& state = (*tank_states)[k];
+            stock.after_volume = state.volume;
+            stock.after_mass = state.volume * state.concentration;
+            verify_tank_stock(stock,
+                              plan_.tanks[k].name.empty()
+                                  ? plan_.nodes[plan_.tanks[k].node].name
+                                  : plan_.tanks[k].name);
+            net_stock += static_cast<long double>(stock.after_mass) - stock.before_mass;
+            stock_scale += static_cast<long double>(stock.after_mass) + stock.before_mass;
+        }
+    } else if (!plan_.tanks.empty()) {
+        throw std::logic_error("missing tank states at period completion");
     }
     for (std::size_t i = 0; i < plan_.ports.size(); ++i) {
         const auto& terminal = open_.ports[i];

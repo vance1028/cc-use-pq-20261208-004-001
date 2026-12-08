@@ -37,7 +37,8 @@ std::size_t exiting_cell(const Plan& plan, std::size_t pipe, Rate rate) {
 
 }
 
-void route(const Plan& plan, const Period& period, const Field& field, Routing& routing) {
+void route(const Plan& plan, const Period& period, const Field& field, Routing& routing,
+           const std::vector<TankState>* tank_states) {
     std::vector<Mixture> incoming(plan.nodes.size());
     for (std::size_t i = 0; i < plan.pipes.size(); ++i) {
         const auto q = period.pipe_flows[i];
@@ -56,6 +57,19 @@ void route(const Plan& plan, const Period& period, const Field& field, Routing& 
     routing.junction_assays.resize(incoming.size());
     for (std::size_t i = 0; i < incoming.size(); ++i) {
         routing.junction_assays[i] = incoming[i].assay();
+    }
+    // A volume node is a perfectly mixed cylinder with memory: every outgoing
+    // stream sees the tank's current concentration rather than the instantaneous
+    // blend of this step's arrivals.
+    if (tank_states != nullptr) {
+        if (tank_states->size() != plan.tanks.size()) {
+            throw std::logic_error("tank state shape does not match the plan");
+        }
+        for (std::size_t k = 0; k < plan.tanks.size(); ++k) {
+            routing.junction_assays[plan.tanks[k].node] = (*tank_states)[k].concentration;
+        }
+    }
+    for (std::size_t i = 0; i < routing.junction_assays.size(); ++i) {
         if (!std::isfinite(routing.junction_assays[i]) || routing.junction_assays[i] < 0) {
             throw std::runtime_error("invalid mixture at " + plan.nodes[i].name);
         }
